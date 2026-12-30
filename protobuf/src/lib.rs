@@ -14,6 +14,7 @@ extern crate serde;
 extern crate serde_derive;
 extern crate atomic;
 extern crate heck;
+extern crate protobuf_async_macros;
 pub use cached_size::CachedSize;
 #[cfg(feature = "bytes")]
 pub use chars::Chars;
@@ -48,6 +49,7 @@ pub mod descriptor;
 pub mod plugin;
 pub mod rustproto;
 
+pub mod async_codec;
 mod clear;
 pub mod compiler_plugin;
 mod core;

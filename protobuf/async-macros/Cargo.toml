@@ -1,0 +1,6 @@
+[package]
+name = "protobuf-async-macros"
+version = "2.8.0"
+edition = "2018"
+license = "MIT"
+description = "Async syntax for the Rust 2015 protobuf runtime"

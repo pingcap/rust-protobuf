@@ -597,7 +597,7 @@ impl<'a> FieldGen<'a> {
         }
     }
 
-    fn variant_path(&self) -> String {
+    pub(crate) fn variant_path(&self) -> String {
         // TODO: should reuse code from OneofVariantGen
         format!(
             "{}::{}",
@@ -1389,7 +1389,7 @@ impl<'a> FieldGen<'a> {
         ));
     }
 
-    fn write_assert_wire_type(&self, wire_type_var: &str, w: &mut CodeWriter) {
+    pub(crate) fn write_assert_wire_type(&self, wire_type_var: &str, w: &mut CodeWriter) {
         w.if_stmt(
             &format!(
                 "{} != ::protobuf::wire_format::{:?}",

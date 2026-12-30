@@ -536,7 +536,12 @@ dependencies = [
  "bytes",
  "heck",
  "hex",
+ "protobuf-async-macros",
 ]
+
+[[package]]
+name = "protobuf-async-macros"
+version = "2.8.0"
 
 [[package]]
 name = "protobuf-build"
