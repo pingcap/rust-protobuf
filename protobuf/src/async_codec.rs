@@ -204,7 +204,11 @@ pub struct AsyncCodedInputStream<R, C> {
 impl<'a, C: Checkpoint> AsyncCodedInputStream<&'a [u8], C> {
     /// Read an encoded slice without making an intermediate copy.
     pub fn from_bytes(bytes: &'a [u8], checkpoint: C) -> Self {
-        Self::new(bytes, checkpoint)
+        // A slice provides an actual outer bound, even for nested length prefixes.
+        Self {
+            remaining: Some(bytes.len() as u64),
+            ..Self::new(bytes, checkpoint)
+        }
     }
 }
 
@@ -305,7 +309,14 @@ impl<R: BufRead + Send, C: Checkpoint> AsyncCodedInputStream<R, C> {
             self.consume(len as u64)?;
             let mut left = len as usize;
             dst.clear();
-            dst.reserve(left.min(READ_RAW_BYTES_MAX_ALLOC));
+            // A length prefix alone cannot justify a large allocation. A buffered
+            // fragment can, even if the rest of the field arrives in later reads.
+            if left > READ_RAW_BYTES_MAX_ALLOC {
+                let buffered = self.reader.fill_buf()?.len();
+                dst.reserve_exact(left.min(buffered.max(READ_RAW_BYTES_MAX_ALLOC)));
+            } else {
+                dst.reserve(left);
+            }
             while left > 0 {
                 let n = left.min(CHUNK_SIZE);
                 self.read_chunk(dst, n)?;

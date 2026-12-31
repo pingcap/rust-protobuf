@@ -85,6 +85,78 @@ fn large_data_yields_inside_one_field_and_preserves_following_fields() {
 }
 
 #[test]
+fn buffered_large_field_reserves_once_and_still_yields() {
+    let mut resp = Response::default();
+    resp.set_data(vec![42; 12 * 1024 * 1024 + 1]);
+    resp.set_cache_last_version(55);
+    let wire = resp.write_to_bytes().unwrap();
+    let mut decoded = Response::default();
+    {
+        let mut read = Box::pin(decoded.merge_from_bytes_async(&wire, TestCheckpoint::default()));
+        assert!(read
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+    }
+    // Dropping the future after the first chunk exposes the initial reservation.
+    assert_eq!(decoded.data.len(), 256 * 1024);
+    assert!(decoded.data.capacity() >= resp.data.len());
+
+    let mut complete = Response::default();
+    let (result, yields) = run(complete.merge_from_bytes_async(&wire, TestCheckpoint::default()));
+    result.unwrap();
+    assert_eq!(complete, resp);
+    assert_eq!(yields, 48);
+
+    // A fragmented reader must accept the same field and preserve the cadence.
+    let (fragmented, reads) = decode::<Response>(&wire, 100);
+    assert_eq!(fragmented.unwrap(), resp);
+    assert_eq!(reads, yields);
+}
+
+#[test]
+fn initial_reservation_uses_a_large_first_fragment() {
+    use std::io::Read;
+
+    let first = vec![42; 12 * 1024 * 1024];
+    let tail = [7; 3];
+    let reader = first.as_slice().chain(tail.as_slice());
+    let mut input = AsyncCodedInputStream::new(reader, TestCheckpoint::default());
+    let mut dst = Vec::new();
+    {
+        let len = (first.len() + tail.len()) as u32;
+        let mut read = Box::pin(input.read_bytes_into_async(len, &mut dst));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(read.as_mut().poll(&mut cx).is_pending());
+    }
+    assert_eq!(dst.len(), 256 * 1024);
+    assert_eq!(dst.capacity(), first.len());
+}
+
+#[test]
+fn unverified_large_lengths_do_not_reserve_the_declared_size() {
+    // A 32 MiB data field with only one byte available.
+    let wire = [10, 0x80, 0x80, 0x80, 0x10, 42];
+    let mut resp = Response::default();
+    assert!(
+        run(resp.merge_from_bytes_async(&wire, TestCheckpoint::default()))
+            .0
+            .is_err()
+    );
+    assert_eq!(resp.data.capacity(), 0);
+
+    // A nested limit is only a wire claim, even when it covers the field.
+    let mut reader = BufReader::with_capacity(3, wire.as_slice());
+    let mut input = AsyncCodedInputStream::new(&mut reader, TestCheckpoint::default());
+    let mut partial = Response::default();
+    let claimed = 32 * 1024 * 1024 + 5;
+    assert!(run(input.merge_message_async(claimed, &mut partial))
+        .0
+        .is_err());
+    assert!(partial.data.capacity() < 32 * 1024 * 1024);
+}
+
+#[test]
 fn repeated_keys_and_pairs_yield_during_writing_and_reading() {
     let mut req = BatchGetRequest::default();
     req.mut_context().set_region_id(7);
