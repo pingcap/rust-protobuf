@@ -13,6 +13,8 @@ use oneof::OneofGen;
 use oneof::OneofVariantGen;
 use serde;
 
+mod async_codec;
+
 /// Message info for codegen
 pub struct MessageGen<'a> {
     pub(crate) message: &'a MessageWithScope<'a>,
@@ -621,6 +623,7 @@ impl<'a> MessageGen<'a> {
         self.write_impl_self(w);
         w.write_line("");
         self.write_impl_message(w);
+        self.write_async_codec(w);
         w.write_line("");
         self.write_impl_clear(w);
         w.write_line("");

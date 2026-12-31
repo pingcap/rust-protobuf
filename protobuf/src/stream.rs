@@ -35,7 +35,7 @@ use zigzag::encode_zig_zag_64;
 const OUTPUT_STREAM_BUFFER_SIZE: usize = 8 * 1024;
 
 /// Default recursion level limit. 100 is the default value of C++'s implementation.
-const DEFAULT_RECURSION_LIMIT: u32 = 100;
+pub(crate) const DEFAULT_RECURSION_LIMIT: u32 = 100;
 
 /// Max allocated vec when reading length-delimited from unknown input stream
 pub(crate) const READ_RAW_BYTES_MAX_ALLOC: usize = 10_000_000;
@@ -148,7 +148,8 @@ pub mod wire_format {
 
 }
 
-/// Buffered read with handy utilities.
+/// Buffered reader that can move between threads while decoding a message.
+/// Reader trait objects must retain their `Send` bound.
 pub struct CodedInputStream<'a> {
     source: BufReadIter<'a>,
     recursion_level: u32,
@@ -159,14 +160,14 @@ impl<'a> CodedInputStream<'a> {
     /// Wrap a `Read`.
     ///
     /// Note resulting `CodedInputStream` is buffered even if `Read` is not.
-    pub fn new(read: &'a mut Read) -> CodedInputStream<'a> {
+    pub fn new(read: &'a mut (dyn Read + Send)) -> CodedInputStream<'a> {
         CodedInputStream::from_buf_read_iter(BufReadIter::from_read(read))
     }
 
     /// Create from `BufRead`.
     ///
     /// `CodedInputStream` will utilize `BufRead` buffer.
-    pub fn from_buffered_reader(buf_read: &'a mut BufRead) -> CodedInputStream<'a> {
+    pub fn from_buffered_reader(buf_read: &'a mut (dyn BufRead + Send)) -> CodedInputStream<'a> {
         CodedInputStream::from_buf_read_iter(BufReadIter::from_buf_read(buf_read))
     }
 
@@ -902,7 +903,7 @@ pub trait WithCodedInputStream {
         F: FnOnce(&mut CodedInputStream) -> ProtobufResult<T>;
 }
 
-impl<'a> WithCodedInputStream for &'a mut (Read + 'a) {
+impl<'a> WithCodedInputStream for &'a mut (dyn Read + Send + 'a) {
     fn with_coded_input_stream<T, F>(self, cb: F) -> ProtobufResult<T>
     where
         F: FnOnce(&mut CodedInputStream) -> ProtobufResult<T>,
@@ -914,7 +915,7 @@ impl<'a> WithCodedInputStream for &'a mut (Read + 'a) {
     }
 }
 
-impl<'a> WithCodedInputStream for &'a mut (BufRead + 'a) {
+impl<'a> WithCodedInputStream for &'a mut (dyn BufRead + Send + 'a) {
     fn with_coded_input_stream<T, F>(self, cb: F) -> ProtobufResult<T>
     where
         F: FnOnce(&mut CodedInputStream) -> ProtobufResult<T>,
@@ -1010,6 +1011,18 @@ impl<'a> CodedOutputStream<'a> {
         }
     }
 
+    /// Append a synchronous run of fields without reserving a spare byte
+    /// on flush. An exactly sized Vec can be transferred directly to gRPC.
+    #[inline]
+    pub(crate) fn append_to_vec(
+        output: &'a mut Vec<u8>,
+        write: impl FnOnce(&mut CodedOutputStream) -> ProtobufResult<()>,
+    ) -> ProtobufResult<()> {
+        let mut os = CodedOutputStream::vec(output);
+        write(&mut os)?;
+        os.flush_buffer(false)
+    }
+
     /// Check if EOF is reached.
     ///
     /// # Panics
@@ -1026,7 +1039,13 @@ impl<'a> CodedOutputStream<'a> {
         }
     }
 
+    #[inline]
     fn refresh_buffer(&mut self) -> ProtobufResult<()> {
+        self.flush_buffer(true)
+    }
+
+    #[inline]
+    fn flush_buffer(&mut self, refill: bool) -> ProtobufResult<()> {
         match self.target {
             OutputTarget::Write(ref mut write, _) => {
                 write.write_all(&self.buffer[0..self.position as usize])?;
@@ -1036,8 +1055,10 @@ impl<'a> CodedOutputStream<'a> {
                 let vec_len = vec.len();
                 assert!(vec_len + self.position <= vec.capacity());
                 vec.set_len(vec_len + self.position);
-                vec.reserve(1);
-                self.buffer = remove_lifetime_mut(remaining_capacity_as_slice_mut(vec));
+                if refill {
+                    vec.reserve(1);
+                    self.buffer = remove_lifetime_mut(remaining_capacity_as_slice_mut(vec));
+                }
                 self.position = 0;
             },
             OutputTarget::Bytes => {
@@ -1452,7 +1473,7 @@ mod test {
     {
         let d = decode_hex(hex);
         let mut reader = io::Cursor::new(d);
-        let mut is = CodedInputStream::from_buffered_reader(&mut reader as &mut dyn BufRead);
+        let mut is = CodedInputStream::from_buffered_reader(&mut reader);
         assert_eq!(0, is.pos());
         callback(&mut is);
     }

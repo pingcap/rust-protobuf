@@ -2,7 +2,8 @@
 members = [
     "protoc",
     "protoc-rust",
-    "protobuf",
+    # Match only the runtime so the nested macro crate stays excluded.
+    "protobuf/Cargo.toml",
     "protobuf-codegen",
     "protobuf-codegen-pure",
     "protobuf-codegen-pure-test",
@@ -10,3 +11,4 @@ members = [
     "protobuf-test-common",
     "protoc/test-protoc",
 ]
+exclude = ["protobuf/async-macros"]
